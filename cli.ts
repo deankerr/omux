@@ -3,10 +3,26 @@
 import { basename } from 'path'
 import { homedir } from 'os'
 
-const SOCKET = "omux"
-const CACHE_DIR = `${homedir()}/.cache/omux`
-const CONFIG_FILE = `${CACHE_DIR}/tmux.conf`
-const LOG_DIR = `${homedir()}/.local/share/omux/logs`
+export type OmuxConfig = {
+	socket: string
+	cacheDir: string
+	logDir: string
+	cwd: string
+}
+
+export function getConfig(overrides: Partial<OmuxConfig> = {}): OmuxConfig {
+	const cacheDir = overrides.cacheDir ?? process.env.OMUX_CACHE_DIR ?? `${homedir()}/.cache/omux`
+	return {
+		socket: overrides.socket ?? process.env.OMUX_SOCKET ?? "omux",
+		cacheDir,
+		logDir: overrides.logDir ?? process.env.OMUX_LOG_DIR ?? `${homedir()}/.local/share/omux/logs`,
+		cwd: overrides.cwd ?? process.env.OMUX_CWD ?? process.cwd(),
+	}
+}
+
+function getConfigFile(config: OmuxConfig) {
+	return `${config.cacheDir}/tmux.conf`
+}
 
 const USAGE = `omux - Agent-Developer tmux Collaboration
 
@@ -30,34 +46,35 @@ Examples:
   omux kill 'bun run dev'
 `
 
-function getProjectName() {
-  return basename(process.cwd())
+function getProjectName(config: OmuxConfig) {
+  return basename(config.cwd)
 }
 
 function getCommandSlug(command: string) {
   return command.replace(/ /g, "-").replace(/[.:]/g, "_")
 }
 
-function getSessionName(command: string) {
-  const project = getProjectName()
+function getSessionName(config: OmuxConfig, command: string) {
+  const project = getProjectName(config)
   const slug = getCommandSlug(command)
   return `omux-${project}-${slug}`
 }
 
-function getLogPath(command: string) {
-  const project = getProjectName()
+function getLogPath(config: OmuxConfig, command: string) {
+  const project = getProjectName(config)
   const slug = getCommandSlug(command)
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-")
-  return `${LOG_DIR}/${project}/${slug}-${timestamp}.log`
+  return `${config.logDir}/${project}/${slug}-${timestamp}.log`
 }
 
-async function ensureConfig() {
-  const configExists = await Bun.file(CONFIG_FILE).exists()
+async function ensureConfig(config: OmuxConfig) {
+  const configFile = getConfigFile(config)
+  const configExists = await Bun.file(configFile).exists()
   if (configExists) return
 
-  await Bun.$`mkdir -p ${CACHE_DIR}`
+  await Bun.$`mkdir -p ${config.cacheDir}`
   await Bun.write(
-    CONFIG_FILE,
+    configFile,
     `# omux tmux configuration
 set-option -g remain-on-exit on
 set-hook -g pane-died 'run-shell "echo \\"[omux] Exited status=#{pane_dead_status} signal=#{pane_dead_signal} time=#{pane_dead_time}\\" >> \\"#{@omux-log}\\""'
@@ -65,25 +82,28 @@ set-hook -g pane-died 'run-shell "echo \\"[omux] Exited status=#{pane_dead_statu
   )
 }
 
-async function sessionExists(session: string) {
-  const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} has-session -t ${session}`
+async function sessionExists(config: OmuxConfig, session: string) {
+  const configFile = getConfigFile(config)
+  const result = await Bun.$`tmux -L ${config.socket} -f ${configFile} has-session -t ${session}`
     .quiet()
     .nothrow()
   return result.exitCode === 0
 }
 
-async function isPaneDead(session: string) {
+async function isPaneDead(config: OmuxConfig, session: string) {
+  const configFile = getConfigFile(config)
   const result =
-    await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-panes -t ${session} -F '#{pane_dead}'`
+    await Bun.$`tmux -L ${config.socket} -f ${configFile} list-panes -t ${session} -F '#{pane_dead}'`
       .quiet()
       .nothrow()
   return result.stdout.toString().trim() === '1'
 }
 
-async function listProjectSessions() {
-  const project = getProjectName()
+async function listProjectSessions(config: OmuxConfig) {
+  const configFile = getConfigFile(config)
+  const project = getProjectName(config)
   const prefix = `omux-${project}-`
-  const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-sessions -F '#{session_name}'`
+  const result = await Bun.$`tmux -L ${config.socket} -f ${configFile} list-sessions -F '#{session_name}'`
     .quiet()
     .nothrow()
 
@@ -96,14 +116,14 @@ async function listProjectSessions() {
     .filter((s) => s.startsWith(prefix))
 }
 
-async function showAvailableSessions() {
-  const sessions = await listProjectSessions()
+async function showAvailableSessions(config: OmuxConfig) {
+  const sessions = await listProjectSessions(config)
   if (sessions.length === 0) {
     console.log('\nNo active sessions for this project.')
     return
   }
 
-  const project = getProjectName()
+  const project = getProjectName(config)
   const prefix = `omux-${project}-`
 
   console.log('\nAvailable sessions:')
@@ -113,47 +133,49 @@ async function showAvailableSessions() {
   }
 }
 
-async function run(args: string[]) {
+async function run(config: OmuxConfig, args: string[]) {
   if (args.length !== 1) {
     console.error("Usage: omux run '<command>'")
     console.error("Command must be a single quoted argument")
     process.exit(1)
   }
 
+  const configFile = getConfigFile(config)
   const command = args[0]!
-  const session = getSessionName(command)
-  const cwd = process.cwd()
-  await ensureConfig()
+  const session = getSessionName(config, command)
+  const cwd = config.cwd
+  await ensureConfig(config)
 
   // Check if already running
-  const exists = await sessionExists(session)
-  if (exists && !(await isPaneDead(session))) {
+  const exists = await sessionExists(config, session)
+  if (exists && !(await isPaneDead(config, session))) {
     console.log(`Already running: ${session}`)
     return
   }
 
   // Ensure session exists with a live pane
   if (!exists) {
-    await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} new-session -d -s ${session} -c ${cwd}`
+    await Bun.$`tmux -L ${config.socket} -f ${configFile} new-session -d -s ${session} -c ${cwd}`
   } else {
     // Respawn dead pane with shell so we can set up pipe-pane
-    await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} respawn-pane -t ${session} -c ${cwd}`
+    await Bun.$`tmux -L ${config.socket} -f ${configFile} respawn-pane -t ${session} -c ${cwd}`
   }
 
   // Set up logging before running command to capture all output
-  const logFile = getLogPath(command)
+  const logFile = getLogPath(config, command)
   const logDir = logFile.substring(0, logFile.lastIndexOf("/"))
   await Bun.$`mkdir -p ${logDir}`
-  await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} set-option -t ${session} @omux-log ${logFile}`
-  await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} pipe-pane -t ${session} -O "cat >> '${logFile}'"`
+  await Bun.$`tmux -L ${config.socket} -f ${configFile} set-option -t ${session} @omux-log ${logFile}`
+  await Bun.$`tmux -L ${config.socket} -f ${configFile} pipe-pane -t ${session} -O "cat >> '${logFile}'"`
 
   // Now run the actual command
-  await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} respawn-pane -t ${session} -k -c ${cwd} ${command}`
+  await Bun.$`tmux -L ${config.socket} -f ${configFile} respawn-pane -t ${session} -k -c ${cwd} ${command}`
   console.log(`${exists ? "Respawned" : "Started"}: ${session}`)
 }
 
-async function list() {
-  const sessions = await listProjectSessions()
+async function list(config: OmuxConfig) {
+  const configFile = getConfigFile(config)
+  const sessions = await listProjectSessions(config)
 
   if (sessions.length === 0) {
     console.log('No sessions')
@@ -161,7 +183,7 @@ async function list() {
   }
 
   // Get detailed info for each session
-  const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-sessions`.quiet().nothrow()
+  const result = await Bun.$`tmux -L ${config.socket} -f ${configFile} list-sessions`.quiet().nothrow()
   const lines = result.stdout.toString().trim().split('\n')
 
   for (const line of lines) {
@@ -172,7 +194,7 @@ async function list() {
   }
 }
 
-async function read(args: string[]) {
+async function read(config: OmuxConfig, args: string[]) {
   // Parse -n flag for line count
   let lines = 50
   const nIndex = args.indexOf('-n')
@@ -188,76 +210,80 @@ async function read(args: string[]) {
     process.exit(1)
   }
 
+  const configFile = getConfigFile(config)
   const command = args[0]!
-  const session = getSessionName(command)
+  const session = getSessionName(config, command)
 
-  if (!(await sessionExists(session))) {
+  if (!(await sessionExists(config, session))) {
     console.error(`No session: ${session}`)
-    await showAvailableSessions()
+    await showAvailableSessions(config)
     process.exit(1)
   }
 
   const result =
-    await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} capture-pane -t ${session} -p -S -${lines}`.quiet()
+    await Bun.$`tmux -L ${config.socket} -f ${configFile} capture-pane -t ${session} -p -S -${lines}`.quiet()
   console.log(result.stdout.toString())
 }
 
-async function kill(args: string[]) {
+async function kill(config: OmuxConfig, args: string[]) {
   if (args.length !== 1) {
     console.error("Usage: omux kill '<command>'")
     console.error('Command must be a single quoted argument')
     process.exit(1)
   }
 
+  const configFile = getConfigFile(config)
   const command = args[0]!
-  const session = getSessionName(command)
+  const session = getSessionName(config, command)
 
-  if (await sessionExists(session)) {
-    await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} kill-session -t ${session}`
+  if (await sessionExists(config, session)) {
+    await Bun.$`tmux -L ${config.socket} -f ${configFile} kill-session -t ${session}`
     console.log(`Killed: ${session}`)
   } else {
     console.error(`No session: ${session}`)
-    await showAvailableSessions()
+    await showAvailableSessions(config)
     process.exit(1)
   }
 }
 
-async function send(args: string[]) {
+async function send(config: OmuxConfig, args: string[]) {
   if (args.length !== 2) {
     console.error("Usage: omux send '<command>' '<input>'")
     console.error('Both arguments must be quoted')
     process.exit(1)
   }
 
+  const configFile = getConfigFile(config)
   const command = args[0]!
   const input = args[1]!
-  const session = getSessionName(command)
+  const session = getSessionName(config, command)
 
-  if (!(await sessionExists(session))) {
+  if (!(await sessionExists(config, session))) {
     console.error(`No session: ${session}`)
-    await showAvailableSessions()
+    await showAvailableSessions(config)
     process.exit(1)
   }
 
-  await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} send-keys -t ${session} ${input} Enter`
+  await Bun.$`tmux -L ${config.socket} -f ${configFile} send-keys -t ${session} ${input} Enter`
 }
 
-async function killall() {
-  const sessions = await listProjectSessions()
+async function killall(config: OmuxConfig) {
+  const configFile = getConfigFile(config)
+  const sessions = await listProjectSessions(config)
 
   if (sessions.length === 0) {
-    const project = getProjectName()
+    const project = getProjectName(config)
     console.log(`No sessions for ${project}`)
     return
   }
 
   for (const session of sessions) {
-    await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} kill-session -t ${session}`
+    await Bun.$`tmux -L ${config.socket} -f ${configFile} kill-session -t ${session}`
     console.log(`Killed: ${session}`)
   }
 }
 
-async function logs(args: string[]) {
+async function logs(config: OmuxConfig, args: string[]) {
   if (args.length !== 1) {
     console.error("Usage: omux logs '<command>'")
     console.error("Command must be a single quoted argument")
@@ -265,9 +291,9 @@ async function logs(args: string[]) {
   }
 
   const command = args[0]!
-  const project = getProjectName()
+  const project = getProjectName(config)
   const slug = getCommandSlug(command)
-  const pattern = `${LOG_DIR}/${project}/${slug}-*.log`
+  const pattern = `${config.logDir}/${project}/${slug}-*.log`
 
   const glob = new Bun.Glob(pattern)
   const files = await Array.fromAsync(glob.scan({ absolute: true }))
@@ -284,31 +310,32 @@ async function logs(args: string[]) {
 }
 
 async function main() {
+  const config = getConfig()
   const args = process.argv.slice(2)
   const subcommand = args[0]
   const rest = args.slice(1)
 
   switch (subcommand) {
     case 'run':
-      await run(rest)
+      await run(config, rest)
       break
     case 'list':
-      await list()
+      await list(config)
       break
     case 'read':
-      await read(rest)
+      await read(config, rest)
       break
     case 'send':
-      await send(rest)
+      await send(config, rest)
       break
     case 'kill':
-      await kill(rest)
+      await kill(config, rest)
       break
     case 'killall':
-      await killall()
+      await killall(config)
       break
     case 'logs':
-      await logs(rest)
+      await logs(config, rest)
       break
     case undefined:
     case '-h':
