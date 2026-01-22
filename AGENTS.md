@@ -33,13 +33,17 @@ omux killall
 
 **Important**: Commands must be passed as a single quoted argument. This prevents issues with paths, pipes, and special characters.
 
-### No Tests Yet
+### Tests
 
-This project doesn't have tests. When adding them:
 ```bash
-# Future: bun test
-# Future: bun test path/to/file.test.ts
+# Run all tests
+bun test
+
+# Run specific test file
+bun test cli.test.ts
 ```
+
+Tests use a dedicated tmux socket (`omux-test`) and temp directories to avoid interfering with real omux sessions.
 
 ## Code Style Guidelines
 
@@ -195,11 +199,14 @@ function getSessionName(command: string): string {
 
 ### Session Naming
 
-Pattern: `omux-{project}-{command-slug}`
-- `{project}` = current directory basename
-- `{command-slug}` = command with spaces → dashes
+Pattern: `omux-{project-slug}-{command-slug}`
+- `{project-slug}` = current directory basename with `.` and `:` replaced by `_`
+- `{command-slug}` = command with spaces → dashes, `.` and `:` → `_`
 
 Example: `omux run 'bun run dev'` in `/code/myapp` → `omux-myapp-bun-run-dev`
+Example: `omux run 'node app.js'` in `/tmp/tmp.abc123` → `omux-tmp_abc123-node-app_js`
+
+Note: tmux silently mangles certain characters in session names, so we normalize them ourselves for predictability.
 
 ### Design Principles
 
@@ -214,9 +221,9 @@ Example: `omux run 'bun run dev'` in `/code/myapp` → `omux-myapp-bun-run-dev`
 ```
 omux/
 ├── cli.ts              # Main CLI entry point (shebang, all commands)
+├── cli.test.ts         # Unit and integration tests
 ├── package.json        # bin config points to cli.ts
 ├── tsconfig.json       # Strict TypeScript config
-├── test-commands/      # Test scripts for various exit scenarios
 └── AGENTS.md           # This file
 
 # Generated at runtime:

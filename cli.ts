@@ -46,16 +46,20 @@ Examples:
   omux kill 'bun run dev'
 `
 
-function getProjectName(config: OmuxConfig) {
+export function getProjectName(config: OmuxConfig) {
   return basename(config.cwd)
 }
 
-function getCommandSlug(command: string) {
+export function getProjectSlug(config: OmuxConfig) {
+  return getProjectName(config).replace(/[.:]/g, "_")
+}
+
+export function getCommandSlug(command: string) {
   return command.replace(/ /g, "-").replace(/[.:]/g, "_")
 }
 
-function getSessionName(config: OmuxConfig, command: string) {
-  const project = getProjectName(config)
+export function getSessionName(config: OmuxConfig, command: string) {
+  const project = getProjectSlug(config)
   const slug = getCommandSlug(command)
   return `omux-${project}-${slug}`
 }
@@ -101,8 +105,7 @@ async function isPaneDead(config: OmuxConfig, session: string) {
 
 async function listProjectSessions(config: OmuxConfig) {
   const configFile = getConfigFile(config)
-  const project = getProjectName(config)
-  const prefix = `omux-${project}-`
+  const prefix = `omux-${getProjectSlug(config)}-`
   const result = await Bun.$`tmux -L ${config.socket} -f ${configFile} list-sessions -F '#{session_name}'`
     .quiet()
     .nothrow()
@@ -123,8 +126,7 @@ async function showAvailableSessions(config: OmuxConfig) {
     return
   }
 
-  const project = getProjectName(config)
-  const prefix = `omux-${project}-`
+  const prefix = `omux-${getProjectSlug(config)}-`
 
   console.log('\nAvailable sessions:')
   for (const session of sessions) {
@@ -349,4 +351,7 @@ async function main() {
   }
 }
 
-main()
+// Only run main when executed directly, not when imported
+if (import.meta.main) {
+  main()
+}
