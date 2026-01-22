@@ -38,13 +38,29 @@ This makes sessions **idempotent** - running the same command twice is safe.
 
 ## Design
 
-- **Ephemeral** - sessions exist only for the lifetime of the command
+- **Isolated** - uses dedicated tmux socket (`-L omux`), won't interfere with your normal tmux
+- **Idempotent** - `run` is safe to call repeatedly; respawns dead processes, no-ops live ones
+- **Visible failures** - dead processes remain visible with exit status (via `remain-on-exit`)
 - **Command = session name** - predictable, no manual naming
-- **No auto-restart** - failures should be visible, not hidden
 - **Project-scoped** - only see sessions for current directory
+
+## How Failures Work
+
+When a process exits, the pane stays around showing the exit status:
+
+```
+Pane is dead (status 1, Thu Jan 22 17:54:07 2026)
+Pane is dead (signal segv, Thu Jan 22 17:58:44 2026)
+```
+
+Running `omux run` again will respawn the process. Use `omux kill` to clean up dead sessions.
+
+## Files
+
+- `~/.cache/omux/tmux.conf` - generated tmux config (sets `remain-on-exit on`)
+- Socket: `tmux -L omux` - isolated from your normal tmux server
 
 ## Non-Goals
 
-- Interactive attachment (use `tmux attach -t <session>` directly if needed)
-- Session persistence beyond command lifetime
+- Interactive attachment (use `tmux -L omux attach -t <session>` if needed)
 - Auto-restart or process supervision

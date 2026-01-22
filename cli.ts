@@ -1,6 +1,11 @@
 #!/usr/bin/env bun
 
 import { basename } from "path"
+import { homedir } from "os"
+
+const SOCKET = "omux"
+const CACHE_DIR = `${homedir()}/.cache/omux`
+const CONFIG_FILE = `${CACHE_DIR}/tmux.conf`
 
 const USAGE = `omux - Agent-Developer tmux Collaboration
 
@@ -34,15 +39,30 @@ function getSessionName(command: string) {
 	return `omux-${project}-${slug}`
 }
 
+async function ensureConfig() {
+	const configExists = await Bun.file(CONFIG_FILE).exists()
+	if (configExists) return
+
+	await Bun.$`mkdir -p ${CACHE_DIR}`
+	await Bun.write(CONFIG_FILE, `# omux tmux configuration
+set-option -g remain-on-exit on
+`)
+}
+
 async function sessionExists(session: string) {
-	const result = await Bun.$`tmux has-session -t ${session} 2>/dev/null`.quiet().nothrow()
+	const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} has-session -t ${session}`.quiet().nothrow()
 	return result.exitCode === 0
+}
+
+async function isPaneDead(session: string) {
+	const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-panes -t ${session} -F '#{pane_dead}'`.quiet().nothrow()
+	return result.stdout.toString().trim() === "1"
 }
 
 async function listProjectSessions() {
 	const project = getProjectName()
 	const prefix = `omux-${project}-`
-	const result = await Bun.$`tmux list-sessions -F '#{session_name}' 2>/dev/null`.quiet().nothrow()
+	const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-sessions -F '#{session_name}'`.quiet().nothrow()
 	
 	if (result.exitCode !== 0) return []
 	
@@ -79,14 +99,20 @@ async function run(args: string[]) {
 	
 	const command = args[0]!
 	const session = getSessionName(command)
+	const cwd = process.cwd()
+	await ensureConfig()
 	
 	if (await sessionExists(session)) {
-		console.log(`Session already running: ${session}`)
+		if (await isPaneDead(session)) {
+			await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} respawn-pane -t ${session} -k -c ${cwd} ${command}`
+			console.log(`Respawned: ${session}`)
+		} else {
+			console.log(`Already running: ${session}`)
+		}
 		return
 	}
 	
-	const cwd = process.cwd()
-	await Bun.$`tmux new-session -d -s ${session} -c ${cwd} ${command}`
+	await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} new-session -d -s ${session} -c ${cwd} ${command}`
 	console.log(`Started: ${session}`)
 }
 
@@ -99,7 +125,7 @@ async function list() {
 	}
 	
 	// Get detailed info for each session
-	const result = await Bun.$`tmux list-sessions 2>/dev/null`.quiet().nothrow()
+	const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-sessions`.quiet().nothrow()
 	const lines = result.stdout.toString().trim().split("\n")
 	
 	for (const line of lines) {
@@ -135,7 +161,7 @@ async function read(args: string[]) {
 		process.exit(1)
 	}
 	
-	const result = await Bun.$`tmux capture-pane -t ${session} -p -S -${lines}`.quiet()
+	const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} capture-pane -t ${session} -p -S -${lines}`.quiet()
 	console.log(result.stdout.toString())
 }
 
@@ -150,7 +176,7 @@ async function kill(args: string[]) {
 	const session = getSessionName(command)
 	
 	if (await sessionExists(session)) {
-		await Bun.$`tmux kill-session -t ${session}`
+		await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} kill-session -t ${session}`
 		console.log(`Killed: ${session}`)
 	} else {
 		console.error(`No session: ${session}`)
@@ -176,7 +202,7 @@ async function send(args: string[]) {
 		process.exit(1)
 	}
 	
-	await Bun.$`tmux send-keys -t ${session} ${input} Enter`
+	await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} send-keys -t ${session} ${input} Enter`
 }
 
 async function killall() {
@@ -189,7 +215,7 @@ async function killall() {
 	}
 	
 	for (const session of sessions) {
-		await Bun.$`tmux kill-session -t ${session}`
+		await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} kill-session -t ${session}`
 		console.log(`Killed: ${session}`)
 	}
 }

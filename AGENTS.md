@@ -203,29 +203,48 @@ Example: `omux run 'bun run dev'` in `/code/myapp` → `omux-myapp-bun-run-dev`
 
 ### Design Principles
 
-1. **Ephemeral sessions** - Sessions exist only for command lifetime
+1. **Isolated tmux server** - Uses dedicated socket (`-L omux`) to avoid conflicts
 2. **Command = session name** - Idempotent, predictable
-3. **No auto-restart** - Failures should be visible, not hidden
-4. **Project-scoped** - Sessions filtered by current directory
+3. **Visible failures** - `remain-on-exit` keeps dead panes visible with exit status
+4. **Respawn on re-run** - `run` respawns dead processes, no-ops live ones
+5. **Project-scoped** - Sessions filtered by current directory
 
 ### File Structure
 
 ```
 omux/
-├── cli.ts          # Main CLI entry point (shebang, all commands)
-├── package.json    # bin config points to cli.ts
-├── tsconfig.json   # Strict TypeScript config
-└── AGENTS.md       # This file
+├── cli.ts              # Main CLI entry point (shebang, all commands)
+├── package.json        # bin config points to cli.ts
+├── tsconfig.json       # Strict TypeScript config
+├── test-commands/      # Test scripts for various exit scenarios
+└── AGENTS.md           # This file
+
+# Generated at runtime:
+~/.cache/omux/tmux.conf # tmux config (remain-on-exit on)
 ```
 
 ## Common Patterns
 
-### Checking Session Existence
+### tmux Commands
+
+All tmux commands use the dedicated socket and config:
+
+```typescript
+// Pattern for all tmux calls
+await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} <command>`.quiet().nothrow()
+```
+
+### Checking Session/Pane State
 
 ```typescript
 async function sessionExists(session: string) {
-    const result = await Bun.$`tmux has-session -t ${session} 2>/dev/null`.quiet().nothrow()
+    const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} has-session -t ${session}`.quiet().nothrow()
     return result.exitCode === 0
+}
+
+async function isPaneDead(session: string) {
+    const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-panes -t ${session} -F '#{pane_dead}'`.quiet().nothrow()
+    return result.stdout.toString().trim() === "1"
 }
 ```
 
@@ -234,7 +253,7 @@ async function sessionExists(session: string) {
 ```typescript
 async function listProjectSessions() {
     const prefix = `omux-${getProjectName()}-`
-    const result = await Bun.$`tmux list-sessions -F '#{session_name}'`.quiet().nothrow()
+    const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-sessions -F '#{session_name}'`.quiet().nothrow()
     
     if (result.exitCode !== 0) return []
     
