@@ -1,0 +1,249 @@
+# AGENTS.md - Coding Agent Guidelines for omux
+
+## Project Overview
+
+omux is a tmux wrapper for agent-developer collaboration. It provides persistent process management where both AI agents and developers can observe and control long-running commands.
+
+Key concept: Sessions are named after the command they run, making them idempotent and predictable.
+
+## Build & Run Commands
+
+```bash
+# Install dependencies
+bun install
+
+# Type check
+bunx tsc --noEmit
+
+# Run CLI directly
+bun run cli.ts run 'bun run dev'
+bun run cli.ts list
+bun run cli.ts read 'bun run dev'
+
+# Link globally for development
+bun link
+
+# After linking, use directly
+omux run 'bun run dev'
+omux list
+omux read 'bun run dev' -n 100
+omux kill 'bun run dev'
+omux killall
+```
+
+**Important**: Commands must be passed as a single quoted argument. This prevents issues with paths, pipes, and special characters.
+
+### No Tests Yet
+
+This project doesn't have tests. When adding them:
+```bash
+# Future: bun test
+# Future: bun test path/to/file.test.ts
+```
+
+## Code Style Guidelines
+
+### TypeScript Configuration
+
+The project uses strict TypeScript with these key settings:
+- `strict: true` - Full type safety
+- `noUncheckedIndexedAccess: true` - Array/object access returns `T | undefined`
+- `noFallthroughCasesInSwitch: true` - Require break/return in switch cases
+- `verbatimModuleSyntax: true` - Use `import type` for type-only imports
+
+### Formatting
+
+- Use tabs for indentation
+- No semicolons (rely on ASI)
+- Use template literals over string concatenation
+- kebab-case for filenames
+
+### Imports
+
+```typescript
+// Node.js built-ins
+import { basename } from "path"
+
+// No explicit return types unless necessary
+function getProjectName() {
+    return basename(process.cwd())
+}
+
+// Use import type for type-only imports
+import type { SomeType } from "./types"
+```
+
+### Functions
+
+- Prefer pure functions
+- Maximum 2 arguments; use objects for more:
+  ```typescript
+  // Good
+  function run(args: string[]) { }
+  function configure(ctx: Context, opts: Options) { }
+  
+  // Avoid
+  function setup(a: string, b: number, c: boolean, d: string) { }
+  ```
+- Return early to reduce nesting
+- No explicit return types (infer them)
+
+### Error Handling
+
+- Use `process.exit(1)` for CLI errors with user-facing messages
+- Use `.nothrow()` with Bun shell for commands that may fail
+- Don't catch errors unless you can handle them meaningfully
+- Let errors crash - then fix the root cause
+
+```typescript
+// Good: nothrow for expected failures
+const result = await Bun.$`tmux has-session -t ${session}`.quiet().nothrow()
+if (result.exitCode !== 0) return []
+
+// Good: exit with message for user errors  
+if (args.length === 0) {
+    console.error("Usage: omux run <command>")
+    process.exit(1)
+}
+
+// Avoid: empty catch blocks
+try { ... } catch (e) { } // Never do this
+```
+
+### Bun Shell Usage
+
+Use Bun's shell API for subprocess commands:
+
+```typescript
+// Quiet mode (suppress stdout/stderr in parent)
+await Bun.$`command`.quiet()
+
+// Allow non-zero exit codes
+await Bun.$`command`.nothrow()
+
+// Combined
+const result = await Bun.$`command`.quiet().nothrow()
+if (result.exitCode === 0) {
+    console.log(result.stdout.toString())
+}
+
+// With interpolation (automatically escaped)
+await Bun.$`tmux new-session -d -s ${sessionName} -c ${cwd} ${command}`
+```
+
+### Naming Conventions
+
+- `camelCase` for functions and variables
+- `PascalCase` for types (when needed)
+- `SCREAMING_SNAKE_CASE` for constants
+- Descriptive names over abbreviations
+
+```typescript
+// Good
+const sessionName = getSessionName(command)
+const USAGE = `omux - Agent-Developer...`
+
+// Avoid
+const sn = getSN(cmd)
+```
+
+### Control Flow
+
+- Use `for...of` over `.forEach()` and indexed loops
+- Use optional chaining (`?.`) and nullish coalescing (`??`)
+- Handle the `undefined` case from indexed access
+
+```typescript
+// Good: for...of (skipped if empty)
+for (const session of sessions) {
+    console.log(session)
+}
+
+// Good: handle undefined from noUncheckedIndexedAccess
+const sessionName = line.split(":")[0]
+if (sessionName && sessions.includes(sessionName)) {
+    console.log(line)
+}
+
+// Avoid
+sessions.forEach((s, i) => { ... })
+for (let i = 0; i < sessions.length; i++) { ... }
+```
+
+### Type Safety
+
+- Prefer `unknown` over `any` when type is genuinely unknown
+- Never use `as any`, `@ts-ignore`, or `@ts-expect-error`
+- Let TypeScript infer types; only annotate when necessary
+
+```typescript
+// Good: inferred types
+function getSessionName(command: string) {
+    const project = getProjectName()
+    const slug = command.replace(/ /g, "-")
+    return `omux-${project}-${slug}`
+}
+
+// Avoid: unnecessary annotations
+function getSessionName(command: string): string {
+    const project: string = getProjectName()
+    // ...
+}
+```
+
+## Architecture Notes
+
+### Session Naming
+
+Pattern: `omux-{project}-{command-slug}`
+- `{project}` = current directory basename
+- `{command-slug}` = command with spaces → dashes
+
+Example: `omux run 'bun run dev'` in `/code/myapp` → `omux-myapp-bun-run-dev`
+
+### Design Principles
+
+1. **Ephemeral sessions** - Sessions exist only for command lifetime
+2. **Command = session name** - Idempotent, predictable
+3. **No auto-restart** - Failures should be visible, not hidden
+4. **Project-scoped** - Sessions filtered by current directory
+
+### File Structure
+
+```
+omux/
+├── cli.ts          # Main CLI entry point (shebang, all commands)
+├── package.json    # bin config points to cli.ts
+├── tsconfig.json   # Strict TypeScript config
+└── AGENTS.md       # This file
+```
+
+## Common Patterns
+
+### Checking Session Existence
+
+```typescript
+async function sessionExists(session: string) {
+    const result = await Bun.$`tmux has-session -t ${session} 2>/dev/null`.quiet().nothrow()
+    return result.exitCode === 0
+}
+```
+
+### Listing Project Sessions
+
+```typescript
+async function listProjectSessions() {
+    const prefix = `omux-${getProjectName()}-`
+    const result = await Bun.$`tmux list-sessions -F '#{session_name}'`.quiet().nothrow()
+    
+    if (result.exitCode !== 0) return []
+    
+    return result.stdout.toString().trim().split("\n").filter(s => s.startsWith(prefix))
+}
+```
+
+## Dependencies
+
+- **Runtime**: Bun
+- **External**: tmux (must be installed on system)
+- **Dev**: @types/bun, typescript

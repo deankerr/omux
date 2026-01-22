@@ -1,0 +1,14 @@
+{
+  "name": "omux",
+  "module": "index.ts",
+  "type": "module",
+  "bin": {
+    "omux": "./cli.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}
