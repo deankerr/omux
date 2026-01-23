@@ -31,6 +31,7 @@ Usage:
   omux list                         List all omux sessions for current project
   omux read '<command>'             Read output from session (last 50 lines)
   omux read '<command>' -n N        Read last N lines
+  omux attach '<command>'           Attach to session and stream output (read-only)
   omux logs '<command>'             List log files for a command
   omux send '<command>' '<input>'   Send input to session
   omux kill '<command>'             Kill a session
@@ -41,6 +42,7 @@ Examples:
   omux run 'docker compose up'
   omux read 'bun run dev'
   omux read 'bun run dev' -n 100
+  omux attach 'bun run dev'
   omux logs 'bun run dev'
   omux send 'bun run dev' 'r'
   omux kill 'bun run dev'
@@ -285,6 +287,27 @@ async function killall(config: OmuxConfig) {
   }
 }
 
+async function attach(config: OmuxConfig, args: string[]) {
+  if (args.length !== 1) {
+    console.error("Usage: omux attach '<command>'")
+    console.error('Command must be a single quoted argument')
+    process.exit(1)
+  }
+
+  const configFile = getConfigFile(config)
+  const command = args[0]!
+  const session = getSessionName(config, command)
+
+  if (!(await sessionExists(config, session))) {
+    console.error(`No session: ${session}`)
+    await showAvailableSessions(config)
+    process.exit(1)
+  }
+
+  // Attach in read-only mode
+  await Bun.$`tmux -L ${config.socket} -f ${configFile} attach-session -t ${session} -r`.nothrow()
+}
+
 async function logs(config: OmuxConfig, args: string[]) {
   if (args.length !== 1) {
     console.error("Usage: omux logs '<command>'")
@@ -326,6 +349,9 @@ async function main() {
       break
     case 'read':
       await read(config, rest)
+      break
+    case 'attach':
+      await attach(config, rest)
       break
     case 'send':
       await send(config, rest)

@@ -1,5 +1,9 @@
 # AGENTS.md - Coding Agent Guidelines for omux
 
+> **Purpose**: This file provides technical implementation guidelines for coding agents working on the omux codebase.
+> **For system prompts**: See [INSTRUCTIONS.md](INSTRUCTIONS.md) for concise instructions to include in agent system prompts.
+> **Maintenance**: Keep this file synchronized with any architectural, style, or command changes.
+
 ## Project Overview
 
 omux is a tmux wrapper for agent-developer collaboration. It provides persistent process management where both AI agents and developers can observe and control long-running commands.
@@ -50,6 +54,7 @@ Tests use a dedicated tmux socket (`omux-test`) and temp directories to avoid in
 ### TypeScript Configuration
 
 The project uses strict TypeScript with these key settings:
+
 - `strict: true` - Full type safety
 - `noUncheckedIndexedAccess: true` - Array/object access returns `T | undefined`
 - `noFallthroughCasesInSwitch: true` - Require break/return in switch cases
@@ -66,29 +71,31 @@ The project uses strict TypeScript with these key settings:
 
 ```typescript
 // Node.js built-ins
-import { basename } from "path"
+import { basename } from 'path'
 
 // No explicit return types unless necessary
 function getProjectName() {
-    return basename(process.cwd())
+  return basename(process.cwd())
 }
 
 // Use import type for type-only imports
-import type { SomeType } from "./types"
+import type { SomeType } from './types'
 ```
 
 ### Functions
 
 - Prefer pure functions
 - Maximum 2 arguments; use objects for more:
+
   ```typescript
   // Good
-  function run(args: string[]) { }
-  function configure(ctx: Context, opts: Options) { }
-  
+  function run(args: string[]) {}
+  function configure(ctx: Context, opts: Options) {}
+
   // Avoid
-  function setup(a: string, b: number, c: boolean, d: string) { }
+  function setup(a: string, b: number, c: boolean, d: string) {}
   ```
+
 - Return early to reduce nesting
 - No explicit return types (infer them)
 
@@ -104,7 +111,7 @@ import type { SomeType } from "./types"
 const result = await Bun.$`tmux has-session -t ${session}`.quiet().nothrow()
 if (result.exitCode !== 0) return []
 
-// Good: exit with message for user errors  
+// Good: exit with message for user errors
 if (args.length === 0) {
     console.error("Usage: omux run <command>")
     process.exit(1)
@@ -128,27 +135,11 @@ await Bun.$`command`.nothrow()
 // Combined
 const result = await Bun.$`command`.quiet().nothrow()
 if (result.exitCode === 0) {
-    console.log(result.stdout.toString())
+  console.log(result.stdout.toString())
 }
 
 // With interpolation (automatically escaped)
 await Bun.$`tmux new-session -d -s ${sessionName} -c ${cwd} ${command}`
-```
-
-### Naming Conventions
-
-- `camelCase` for functions and variables
-- `PascalCase` for types (when needed)
-- `SCREAMING_SNAKE_CASE` for constants
-- Descriptive names over abbreviations
-
-```typescript
-// Good
-const sessionName = getSessionName(command)
-const USAGE = `omux - Agent-Developer...`
-
-// Avoid
-const sn = getSN(cmd)
 ```
 
 ### Control Flow
@@ -183,15 +174,15 @@ for (let i = 0; i < sessions.length; i++) { ... }
 ```typescript
 // Good: inferred types
 function getSessionName(command: string) {
-    const project = getProjectName()
-    const slug = command.replace(/ /g, "-")
-    return `omux-${project}-${slug}`
+  const project = getProjectName()
+  const slug = command.replace(/ /g, '-')
+  return `omux-${project}-${slug}`
 }
 
 // Avoid: unnecessary annotations
 function getSessionName(command: string): string {
-    const project: string = getProjectName()
-    // ...
+  const project: string = getProjectName()
+  // ...
 }
 ```
 
@@ -200,6 +191,7 @@ function getSessionName(command: string): string {
 ### Session Naming
 
 Pattern: `omux-{project-slug}-{command-slug}`
+
 - `{project-slug}` = current directory basename with `.` and `:` replaced by `_`
 - `{command-slug}` = command with spaces → dashes, `.` and `:` → `_`
 
@@ -224,7 +216,8 @@ omux/
 ├── cli.test.ts         # Unit and integration tests
 ├── package.json        # bin config points to cli.ts
 ├── tsconfig.json       # Strict TypeScript config
-└── AGENTS.md           # This file
+├── AGENTS.md           # This file - implementation guidelines
+└── INSTRUCTIONS.md     # Concise system prompt for agents using omux
 
 # Generated at runtime:
 ~/.cache/omux/tmux.conf # tmux config (remain-on-exit on)
@@ -245,13 +238,18 @@ await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} <command>`.quiet().nothrow()
 
 ```typescript
 async function sessionExists(session: string) {
-    const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} has-session -t ${session}`.quiet().nothrow()
-    return result.exitCode === 0
+  const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} has-session -t ${session}`
+    .quiet()
+    .nothrow()
+  return result.exitCode === 0
 }
 
 async function isPaneDead(session: string) {
-    const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-panes -t ${session} -F '#{pane_dead}'`.quiet().nothrow()
-    return result.stdout.toString().trim() === "1"
+  const result =
+    await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-panes -t ${session} -F '#{pane_dead}'`
+      .quiet()
+      .nothrow()
+  return result.stdout.toString().trim() === '1'
 }
 ```
 
@@ -259,12 +257,18 @@ async function isPaneDead(session: string) {
 
 ```typescript
 async function listProjectSessions() {
-    const prefix = `omux-${getProjectName()}-`
-    const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-sessions -F '#{session_name}'`.quiet().nothrow()
-    
-    if (result.exitCode !== 0) return []
-    
-    return result.stdout.toString().trim().split("\n").filter(s => s.startsWith(prefix))
+  const prefix = `omux-${getProjectName()}-`
+  const result = await Bun.$`tmux -L ${SOCKET} -f ${CONFIG_FILE} list-sessions -F '#{session_name}'`
+    .quiet()
+    .nothrow()
+
+  if (result.exitCode !== 0) return []
+
+  return result.stdout
+    .toString()
+    .trim()
+    .split('\n')
+    .filter((s) => s.startsWith(prefix))
 }
 ```
 
