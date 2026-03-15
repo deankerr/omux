@@ -28,6 +28,9 @@ const USAGE = `omux - Agent-Developer tmux Collaboration
 
 Usage:
   omux run '<command>'              Start command in tmux session (idempotent)
+  omux run -k '<command>'           Kill existing session first, then start fresh
+  omux run -a '<command>'           Start and attach to session (read-only)
+  omux run -k -a '<command>'        Restart and attach
   omux list                         List all omux sessions for current project
   omux read '<command>'             Read output from session (last 50 lines)
   omux read '<command>' -n N        Read last N lines
@@ -39,6 +42,7 @@ Usage:
 
 Examples:
   omux run 'bun run dev'
+  omux run -k -a 'bun run dev'
   omux run 'docker compose up'
   omux read 'bun run dev'
   omux read 'bun run dev' -n 100
@@ -137,23 +141,64 @@ async function showAvailableSessions(config: OmuxConfig) {
   }
 }
 
+async function showSessionList(config: OmuxConfig) {
+  const sessions = await listProjectSessions(config)
+  if (sessions.length === 0) return
+
+  const prefix = `omux-${getProjectSlug(config)}-`
+  console.log('\nSessions:')
+  for (const session of sessions) {
+    const command = session.slice(prefix.length).replace(/-/g, ' ')
+    console.log(`  ${command}`)
+  }
+}
+
+async function attachSession(config: OmuxConfig, session: string) {
+  const configFile = getConfigFile(config)
+  await Bun.$`tmux -L ${config.socket} -f ${configFile} attach-session -t ${session} -r`.nothrow()
+}
+
+function parseRunFlags(args: string[]) {
+  let killFirst = false
+  let attach = false
+  const rest: string[] = []
+
+  for (const arg of args) {
+    if (arg === '-k') killFirst = true
+    else if (arg === '-a') attach = true
+    else rest.push(arg)
+  }
+
+  return { killFirst, attach, rest }
+}
+
 async function run(config: OmuxConfig, args: string[]) {
-  if (args.length !== 1) {
-    console.error("Usage: omux run '<command>'")
+  const { killFirst, attach: shouldAttach, rest } = parseRunFlags(args)
+
+  if (rest.length !== 1) {
+    console.error("Usage: omux run [-k] [-a] '<command>'")
     console.error("Command must be a single quoted argument")
     process.exit(1)
   }
 
   const configFile = getConfigFile(config)
-  const command = args[0]!
+  const command = rest[0]!
   const session = getSessionName(config, command)
   const cwd = config.cwd
   await ensureConfig(config)
+
+  // Kill existing session if -k flag
+  if (killFirst && await sessionExists(config, session)) {
+    await Bun.$`tmux -L ${config.socket} -f ${configFile} kill-session -t ${session}`
+    console.log(`Killed: ${session}`)
+  }
 
   // Check if already running
   const exists = await sessionExists(config, session)
   if (exists && !(await isPaneDead(config, session))) {
     console.log(`Already running: ${session}`)
+    await showSessionList(config)
+    if (shouldAttach) await attachSession(config, session)
     return
   }
 
@@ -175,6 +220,10 @@ async function run(config: OmuxConfig, args: string[]) {
   // Now run the actual command
   await Bun.$`tmux -L ${config.socket} -f ${configFile} respawn-pane -t ${session} -k -c ${cwd} ${command}`
   console.log(`${exists ? "Respawned" : "Started"}: ${session}`)
+  await showSessionList(config)
+
+  // Attach if -a flag
+  if (shouldAttach) await attachSession(config, session)
 }
 
 async function list(config: OmuxConfig) {
@@ -243,6 +292,7 @@ async function kill(config: OmuxConfig, args: string[]) {
   if (await sessionExists(config, session)) {
     await Bun.$`tmux -L ${config.socket} -f ${configFile} kill-session -t ${session}`
     console.log(`Killed: ${session}`)
+    await showSessionList(config)
   } else {
     console.error(`No session: ${session}`)
     await showAvailableSessions(config)
@@ -285,6 +335,8 @@ async function killall(config: OmuxConfig) {
     await Bun.$`tmux -L ${config.socket} -f ${configFile} kill-session -t ${session}`
     console.log(`Killed: ${session}`)
   }
+
+  await showSessionList(config)
 }
 
 async function attach(config: OmuxConfig, args: string[]) {
@@ -294,7 +346,6 @@ async function attach(config: OmuxConfig, args: string[]) {
     process.exit(1)
   }
 
-  const configFile = getConfigFile(config)
   const command = args[0]!
   const session = getSessionName(config, command)
 
@@ -304,8 +355,7 @@ async function attach(config: OmuxConfig, args: string[]) {
     process.exit(1)
   }
 
-  // Attach in read-only mode
-  await Bun.$`tmux -L ${config.socket} -f ${configFile} attach-session -t ${session} -r`.nothrow()
+  await attachSession(config, session)
 }
 
 async function logs(config: OmuxConfig, args: string[]) {

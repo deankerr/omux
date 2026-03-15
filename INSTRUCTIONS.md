@@ -6,6 +6,7 @@ omux manages long-running processes in tmux. Use it for dev servers, watchers, a
 
 ```bash
 omux run '<command>'              # Start command (idempotent)
+omux run -k '<command>'           # Kill first, then start fresh
 omux list                         # List sessions for current project
 omux read '<command>'             # Read last 50 lines of output
 omux read '<command>' -n 100      # Read last N lines
@@ -34,9 +35,9 @@ omux run 'bun run dev'
 omux read 'bun run dev' -n 20
 ```
 
-### Restart a crashed process
+### Restart a process from scratch
 ```bash
-omux run 'bun run dev'  # Just run again - it respawns if dead
+omux run -k 'bun run dev'  # Kill and start fresh
 ```
 
 ### Send input to interactive process

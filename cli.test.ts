@@ -133,6 +133,45 @@ test("killall terminates all project sessions", async () => {
 	expect(list).toContain("No sessions")
 })
 
+test("run -k kills and restarts a session", async () => {
+	await omux("run 'sleep 20'")
+	await Bun.sleep(100)
+
+	const output = await omux("run -k 'sleep 20'").text()
+	expect(output).toContain("Killed")
+	expect(output).toContain("Started")
+
+	await omux("kill 'sleep 20'")
+})
+
+test("run -k works when no session exists", async () => {
+	const output = await omux("run -k 'sleep 21'").text()
+	expect(output).toContain("Started")
+	expect(output).not.toContain("Killed")
+
+	await omux("kill 'sleep 21'")
+})
+
+test("run shows session list after starting", async () => {
+	const output = await omux("run 'sleep 22'").text()
+	expect(output).toContain("Sessions:")
+	expect(output).toContain("sleep 22")
+
+	await omux("kill 'sleep 22'")
+})
+
+test("kill shows remaining sessions", async () => {
+	await omux("run 'sleep 23'")
+	await omux("run 'sleep 24'")
+
+	const output = await omux("kill 'sleep 23'").text()
+	expect(output).toContain("Killed")
+	expect(output).toContain("Sessions:")
+	expect(output).toContain("sleep 24")
+
+	await omux("kill 'sleep 24'")
+})
+
 test("send delivers input to a session", async () => {
 	await omux("run 'cat'")
 	await Bun.sleep(100)
