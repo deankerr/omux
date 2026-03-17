@@ -14,12 +14,20 @@ Requires: [tmux](https://github.com/tmux/tmux)
 ## Usage
 
 ```bash
-omux run 'bun run dev'          # Start command in tmux (idempotent)
-omux list                       # List sessions for this project
-omux read 'bun run dev'         # Read last 50 lines of output
-omux read 'bun run dev' -n 100  # Read last 100 lines
-omux kill 'bun run dev'         # Kill a session
-omux killall                    # Kill all project sessions
+omux run 'bun run dev'              # Start command in tmux (idempotent)
+omux run -k 'bun run dev'           # Kill first, then start fresh
+omux run -a 'bun run dev'           # Start and attach (read-only)
+omux run -k -a 'bun run dev'        # Restart and attach
+omux list                            # List sessions for this project
+omux list --global                   # List all sessions globally
+omux read 'bun run dev'             # Read last 50 lines of output
+omux read 'bun run dev' -n 100      # Read last 100 lines
+omux attach 'bun run dev'           # Attach to session (read-only)
+omux logs 'bun run dev'             # List log files
+omux send 'bun run dev' 'r'         # Send input to session
+omux kill 'bun run dev'             # Kill a session
+omux killall                         # Kill all project sessions
+omux killall --global                # Kill all sessions globally
 ```
 
 **Commands must be quoted** - this avoids issues with paths, pipes, and special characters.
@@ -62,5 +70,4 @@ Running `omux run` again will respawn the process. Use `omux kill` to clean up d
 
 ## Non-Goals
 
-- Interactive attachment (use `tmux -L omux attach -t <session>` if needed)
 - Auto-restart or process supervision

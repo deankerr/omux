@@ -172,6 +172,29 @@ test("kill shows remaining sessions", async () => {
 	await omux("kill 'sleep 24'")
 })
 
+test("log files have ANSI codes stripped", async () => {
+	const script = `${TEST_DIR}/ansi-test.sh`
+	await Bun.write(script, '#!/bin/bash\nprintf "\\033[31mred\\033[0m\\n"\nprintf "\\033[1;32mbold green\\033[0m\\n"\nprintf "clean line\\n"\nsleep 3\n')
+	await $`chmod +x ${script}`
+
+	await omux(`run '${script}'`)
+	await Bun.sleep(500)
+
+	// Find the log file
+	const glob = new Bun.Glob(`${TEST_DIR}/logs/**/*.log`)
+	const logFiles = (await Array.fromAsync(glob.scan({ absolute: true }))).sort()
+	const logContent = await Bun.file(logFiles.at(-1)!).text()
+
+	// ANSI escape codes should be stripped
+	expect(logContent).not.toMatch(/\x1b/)
+	// Clean text should be preserved
+	expect(logContent).toContain("red")
+	expect(logContent).toContain("bold green")
+	expect(logContent).toContain("clean line")
+
+	await omux(`kill '${script}'`)
+})
+
 test("send delivers input to a session", async () => {
 	await omux("run 'cat'")
 	await Bun.sleep(100)

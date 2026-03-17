@@ -21,18 +21,27 @@ bunx tsc --noEmit
 
 # Run CLI directly
 bun run cli.ts run 'bun run dev'
+bun run cli.ts run -k -a 'bun run dev'
 bun run cli.ts list
 bun run cli.ts read 'bun run dev'
+bun run cli.ts attach 'bun run dev'
+bun run cli.ts logs 'bun run dev'
 
 # Link globally for development
 bun link
 
 # After linking, use directly
 omux run 'bun run dev'
+omux run -k -a 'bun run dev'
 omux list
+omux list --global
 omux read 'bun run dev' -n 100
+omux attach 'bun run dev'
+omux logs 'bun run dev'
+omux send 'bun run dev' 'r'
 omux kill 'bun run dev'
 omux killall
+omux killall --global
 ```
 
 **Important**: Commands must be passed as a single quoted argument. This prevents issues with paths, pipes, and special characters.
@@ -220,7 +229,8 @@ omux/
 └── INSTRUCTIONS.md     # Concise system prompt for agents using omux
 
 # Generated at runtime:
-~/.cache/omux/tmux.conf # tmux config (remain-on-exit on)
+~/.cache/omux/tmux.conf                  # tmux config (remain-on-exit on)
+~/.local/share/omux/logs/{project}/*.log # per-session log files (ANSI stripped)
 ```
 
 ## Common Patterns
