@@ -1,6 +1,18 @@
 # omux
 
-A tmux wrapper for agent-developer collaboration. Persistent process management where both AI agents and developers can observe and control long-running commands.
+A tmux wrapper for managing long-running commands, built for the case where both
+an AI agent and a developer need to observe and control the same processes.
+
+Dev servers, watchers, and builds need to persist across many short-lived agent
+turns. Plain tmux works, but it leaves friction on both sides: session names are
+arbitrary and easy to forget, there's no project scoping (one `list` shows
+everything), and a crashed process just disappears. An agent can't reliably find
+"the dev server for _this_ project" without bespoke plumbing.
+
+omux removes that friction with one idea: **the command is the session name.**
+Sessions are deterministic and project-scoped, so `omux run 'bun run dev'` is
+safe to call repeatedly — it no-ops if the process is already running, respawns
+it if it died, and an agent never has to track any state to find it again.
 
 ## Install
 
@@ -35,22 +47,28 @@ omux killall --global                # Kill all sessions globally
 ## How It Works
 
 Sessions are named `omux-{project}-{command-slug}`:
-- `{project}` = current directory name
-- `{command-slug}` = command with spaces as dashes
+
+- `{project}` = current directory name (dots/colons become underscores)
+- `{command-slug}` = command with spaces as dashes (dots/colons become underscores)
 
 ```
 omux run 'bun run dev'  →  omux-myapp-bun-run-dev
 ```
 
-This makes sessions **idempotent** - running the same command twice is safe.
+Because the name is derived from the command, running the same command twice is
+**idempotent** - there's nothing to look up and no way to accidentally start a
+duplicate.
+
+Every `run` also pipes the pane's output to a log file (ANSI escape codes
+stripped on the way in, so logs are clean text). `omux logs` lists them.
 
 ## Design
 
-- **Isolated** - uses dedicated tmux socket (`-L omux`), won't interfere with your normal tmux
+- **Isolated** - uses a dedicated tmux socket (`-L omux`), so omux sessions never collide with your normal tmux
 - **Idempotent** - `run` is safe to call repeatedly; respawns dead processes, no-ops live ones
 - **Visible failures** - dead processes remain visible with exit status (via `remain-on-exit`)
 - **Command = session name** - predictable, no manual naming
-- **Project-scoped** - only see sessions for current directory
+- **Project-scoped** - `list` and `killall` only touch sessions for the current directory; `--global` overrides
 
 ## How Failures Work
 
@@ -61,12 +79,22 @@ Pane is dead (status 1, Thu Jan 22 17:54:07 2026)
 Pane is dead (signal segv, Thu Jan 22 17:58:44 2026)
 ```
 
-Running `omux run` again will respawn the process. Use `omux kill` to clean up dead sessions.
+Running `omux run` again respawns the process. Use `omux kill` to clean up dead sessions.
 
-## Files
+## Files & Configuration
 
-- `~/.cache/omux/tmux.conf` - generated tmux config (sets `remain-on-exit on`)
+- `~/.cache/omux/tmux.conf` - generated tmux config (sets `remain-on-exit on` and a `pane-died` log hook)
+- `~/.local/share/omux/logs/{project}/` - per-session log files
 - Socket: `tmux -L omux` - isolated from your normal tmux server
+
+These paths and the socket name can be overridden with environment variables:
+
+| Variable         | Default                    | Purpose                                  |
+| ---------------- | -------------------------- | ---------------------------------------- |
+| `OMUX_SOCKET`    | `omux`                     | tmux socket name (`-L`)                  |
+| `OMUX_CACHE_DIR` | `~/.cache/omux`            | location of the generated `tmux.conf`    |
+| `OMUX_LOG_DIR`   | `~/.local/share/omux/logs` | per-session log output                   |
+| `OMUX_CWD`       | current directory          | project root used for naming and scoping |
 
 ## Non-Goals
 
